@@ -130,6 +130,12 @@
   .kpi .kpi-label{font-size:12px;font-weight:600;color:var(--ink-2);text-transform:uppercase;letter-spacing:.3px;margin-bottom:8px}
   .kpi .kpi-val{font-family:var(--num);font-weight:700;font-size:30px;line-height:1;color:var(--accent,var(--brand))}
 
+  /* ===== GRÁFICO DE HORÁRIOS DE PICO ===== */
+  .grafico-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px 18px 12px;box-shadow:var(--shadow-sm)}
+  .grafico-card svg{width:100%;height:auto;display:block}
+  .grafico-aviso{color:var(--ink-3);font-size:13px;text-align:center;padding:30px 0;margin:0}
+  .grafico-legenda{margin:10px 0 0;font-size:12px;color:var(--ink-3);line-height:1.45}
+
   /* ===== FORM (VENDEDOR) ===== */
   .form-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:26px;box-shadow:var(--shadow-sm);max-width:560px}
   .chk-urgente{
@@ -219,6 +225,8 @@
     <div class="tb-title">Sistema de Pedidos<small id="displayUser">—</small></div>
     <div class="spacer"></div>
     <button id="btnInstall" class="nav-btn nav-btn-install js-install hidden">⬇️ Baixar App</button>
+    <button id="btnAnalise" class="nav-btn hidden">📊 Análise</button>
+    <button id="btnIncluir" class="nav-btn hidden">➕ Incluir</button>
     <a href="kanban_pedidos.html" class="nav-btn">📋 Kanban</a>
     <button class="btn-logout" id="btnLogout">Sair</button>
   </header>
@@ -247,6 +255,11 @@
           <div class="kpi-label">Com Ordem de Produção</div>
           <div class="kpi-val" id="kpiComOP">0.0h</div>
         </div>
+      </div>
+
+      <h2 class="section-title">Pedidos por horário — média dos últimos 2 meses</h2>
+      <div id="graficoPicos" class="grafico-card">
+        <p class="grafico-aviso">Carregando dados…</p>
       </div>
     </section>
 
@@ -346,12 +359,12 @@ document.getElementById('loginForm').addEventListener('submit', (e) => {
   document.getElementById('chkTexto').textContent = ehValdisnei ? 'Imprimir' : 'Pedido Urgente!';
   document.querySelector('.chk-urgente').classList.toggle('chk-imprimir', ehValdisnei);
 
-  if (u.tipo === 'MESTRE') {
-    document.getElementById('panel-mestre').classList.remove('hidden');
-    carregarIndicadoresKPI();
-  } else {
-    document.getElementById('panel-mestre').classList.add('hidden');
-  }
+  // Começa sempre na INCLUSÃO de pedidos. Os indicadores ficam na aba "Análise"
+  // (somente o MESTRE vê o botão "Análise" no cabeçalho).
+  document.getElementById('panel-vendedor').classList.remove('hidden');
+  document.getElementById('panel-mestre').classList.add('hidden');
+  document.getElementById('btnIncluir').classList.add('hidden');
+  document.getElementById('btnAnalise').classList.toggle('hidden', u.tipo !== 'MESTRE');
 });
 
 /* ---------- logout ---------- */
@@ -359,9 +372,30 @@ document.getElementById('btnLogout').addEventListener('click', () => {
   usuarioLogado = null;
   document.getElementById('app').classList.add('hidden');
   document.getElementById('panel-mestre').classList.add('hidden');
+  document.getElementById('panel-vendedor').classList.remove('hidden');
+  document.getElementById('btnAnalise').classList.add('hidden');
+  document.getElementById('btnIncluir').classList.add('hidden');
   document.getElementById('login').classList.remove('hidden');
   document.getElementById('loginForm').reset();
 });
+
+/* ---------- alternância Inclusão <-> Análise (apenas MESTRE) ---------- */
+function mostrarAnalise() {
+  document.getElementById('panel-vendedor').classList.add('hidden');
+  document.getElementById('panel-mestre').classList.remove('hidden');
+  document.getElementById('btnAnalise').classList.add('hidden');
+  document.getElementById('btnIncluir').classList.remove('hidden');
+  carregarIndicadoresKPI();
+  carregarGraficoPicos();
+}
+function mostrarInclusao() {
+  document.getElementById('panel-mestre').classList.add('hidden');
+  document.getElementById('panel-vendedor').classList.remove('hidden');
+  document.getElementById('btnIncluir').classList.add('hidden');
+  document.getElementById('btnAnalise').classList.remove('hidden');
+}
+document.getElementById('btnAnalise').addEventListener('click', mostrarAnalise);
+document.getElementById('btnIncluir').addEventListener('click', mostrarInclusao);
 
 /* ---------- envio do pedido ---------- */
 function mostrarFeedback(ok, msg) {
@@ -434,6 +468,152 @@ function carregarIndicadoresKPI() {
   document.getElementById('kpiUrgente').textContent = '1.5h';
   document.getElementById('kpiSemOP').textContent   = '2.8h';
   document.getElementById('kpiComOP').textContent   = '6.1h';
+}
+
+/* ============================================================
+   GRÁFICO DE HORÁRIOS DE PICO (média dos últimos 2 meses)
+   Lê a base pedidos_separacao (coluna A = data/hora da inclusão)
+   via gviz (JSONP), agrupa por faixa de hora do funcionamento
+   e desenha um gráfico de barras com a linha da média geral.
+   ============================================================ */
+const SEP_SHEET_ID = '13TpiMC8nVo5YCtyo2cAnz0jBxKOv5jk_DOnw6p9KkcA';
+const SEP_GID      = '0';
+// Horário de funcionamento: 08h–12h e 13h–18h (barras por hora de início).
+const HORAS_GRAFICO = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+
+/* Lê uma planilha via gviz (JSONP) — evita bloqueio de CORS. */
+function lerPlanilha(sheetId, gid) {
+  return new Promise((resolve, reject) => {
+    const cb = 'gviz_' + Date.now() + '_' + Math.floor(Math.random() * 1e5);
+    const url = 'https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq'
+              + '?gid=' + gid + '&headers=0&tqx=out:json;responseHandler:' + cb
+              + '&_=' + Date.now();
+    const s = document.createElement('script');
+    let pronto = false;
+    const limpar = () => { try { delete window[cb]; } catch (e) {} s.remove(); };
+    window[cb] = (resp) => { pronto = true; limpar(); try { resolve(gvizLinhas(resp)); } catch (err) { reject(err); } };
+    s.onerror = () => { if (!pronto) { limpar(); reject(new Error('Falha ao ler planilha')); } };
+    setTimeout(() => { if (!pronto) { limpar(); reject(new Error('Tempo esgotado')); } }, 15000);
+    s.src = url;
+    document.head.appendChild(s);
+  });
+}
+function gvizLinhas(resp) {
+  const rows = (resp && resp.table && resp.table.rows) || [];
+  return rows.map(r => (r.c || []).map(c => ({
+    v: (c && c.v != null) ? c.v : '',
+    f: (c && c.f != null) ? c.f : ((c && c.v != null) ? String(c.v) : '')
+  })));
+}
+/* Texto "DD/MM/AAAA HH:MM" -> Date (ou null se não casar). */
+function parseDataHora(txt) {
+  const m = String(txt || '').match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+}
+
+async function carregarGraficoPicos() {
+  const alvo = document.getElementById('graficoPicos');
+  if (!alvo) return;
+  alvo.innerHTML = '<p class="grafico-aviso">Carregando dados dos últimos 2 meses…</p>';
+
+  let linhas;
+  try {
+    linhas = await lerPlanilha(SEP_SHEET_ID, SEP_GID);
+  } catch (e) {
+    alvo.innerHTML = '<p class="grafico-aviso">Não foi possível carregar os dados agora. Tente novamente em instantes.</p>';
+    return;
+  }
+
+  // Janela: últimos 2 meses.
+  const corte = new Date();
+  corte.setMonth(corte.getMonth() - 2);
+  corte.setHours(0, 0, 0, 0);
+
+  const cont = {};
+  HORAS_GRAFICO.forEach(h => { cont[h] = 0; });
+  const dias = new Set();
+
+  linhas.forEach(r => {
+    const d = parseDataHora(r[0] && (r[0].f || r[0].v));   // coluna A
+    if (!d || d < corte) return;
+    const h = d.getHours();
+    if (cont[h] === undefined) return;                     // fora do horário de funcionamento
+    cont[h]++;
+    dias.add(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate());
+  });
+
+  const nDias  = dias.size || 1;                           // dias com movimento (denominador)
+  const medias = HORAS_GRAFICO.map(h => cont[h] / nDias);  // média de pedidos por hora/dia
+  const mediaGeral = medias.reduce((a, b) => a + b, 0) / medias.length;
+  desenharGrafico(medias, mediaGeral, dias.size);
+}
+
+function desenharGrafico(medias, mediaGeral, nDias) {
+  const alvo = document.getElementById('graficoPicos');
+  if (nDias === 0) {
+    alvo.innerHTML = '<p class="grafico-aviso">Ainda não há pedidos registrados nos últimos 2 meses.</p>';
+    return;
+  }
+
+  const inteiras = medias.map(v => Math.round(v));              // números inteiros nas colunas
+  const maxInt = Math.max(...inteiras, 0);                      // valor do(s) horário(s) de pico
+
+  const W = 760, H = 320, padL = 44, padR = 16, padT = 22, padB = 44;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const topo = Math.max(mediaGeral, ...inteiras, 0.001) * 1.18; // folga no topo
+  const n = inteiras.length, gap = 10;
+  const bw = (plotW - gap * (n - 1)) / n;
+  const yPix = v => padT + plotH - (v / topo) * plotH;
+
+  const COR_BARRA = '#00adee', COR_DESTAQUE = '#f59e0b',
+        COR_LINHA = '#cf3a2c', COR_TXT = '#475569', COR_EIXO = '#d1d5db';
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" '
+          + 'aria-label="Média de pedidos por horário nos últimos 2 meses">';
+
+  // grades horizontais leves (25/50/75/100%)
+  for (let k = 1; k <= 4; k++) {
+    const yy = (padT + plotH - (plotH * k / 4)).toFixed(1);
+    svg += '<line x1="' + padL + '" y1="' + yy + '" x2="' + (W - padR) + '" y2="' + yy
+         + '" stroke="' + COR_EIXO + '" stroke-width="1" opacity="0.4"/>';
+  }
+  // eixo base + rótulos 0 e máx
+  svg += '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (W - padR) + '" y2="' + (padT + plotH) + '" stroke="' + COR_EIXO + '"/>';
+  svg += '<text x="' + (padL - 6) + '" y="' + (padT + plotH + 4) + '" text-anchor="end" font-size="10" fill="' + COR_TXT + '">0</text>';
+  svg += '<text x="' + (padL - 6) + '" y="' + (padT + 4) + '" text-anchor="end" font-size="10" fill="' + COR_TXT + '">' + Math.ceil(topo) + '</text>';
+
+  // barras + rótulos
+  inteiras.forEach((val, i) => {
+    const x = padL + i * (bw + gap);
+    const yy = yPix(val);
+    const hh = Math.max(0, padT + plotH - yy);
+    const destaque = (val === maxInt && maxInt > 0);            // horário de pico em destaque
+    const corBarra = destaque ? COR_DESTAQUE : COR_BARRA;
+    const corTxt   = destaque ? COR_DESTAQUE : COR_TXT;
+    const pesoTxt  = destaque ? '700' : '600';
+    svg += '<rect x="' + x.toFixed(1) + '" y="' + yy.toFixed(1) + '" width="' + bw.toFixed(1)
+         + '" height="' + hh.toFixed(1) + '" rx="4" fill="' + corBarra + '"/>';
+    svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (yy - 5).toFixed(1)
+         + '" text-anchor="middle" font-size="11" font-weight="' + pesoTxt
+         + '" font-family="Space Grotesk, sans-serif" fill="' + corTxt + '">' + val + '</text>';
+    svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (padT + plotH + 16).toFixed(1)
+         + '" text-anchor="middle" font-size="11" font-weight="' + pesoTxt
+         + '" fill="' + corTxt + '">' + HORAS_GRAFICO[i] + 'h</text>';
+  });
+
+  // linha da média geral
+  const ym = yPix(mediaGeral);
+  svg += '<line x1="' + padL + '" y1="' + ym.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + ym.toFixed(1)
+       + '" stroke="' + COR_LINHA + '" stroke-width="2" stroke-dasharray="6 4"/>';
+  svg += '<text x="' + (W - padR) + '" y="' + (ym - 6).toFixed(1) + '" text-anchor="end" font-size="11" '
+       + 'font-weight="700" fill="' + COR_LINHA + '">média ' + mediaGeral.toFixed(1) + '</text>';
+  svg += '</svg>';
+
+  alvo.innerHTML = svg
+    + '<p class="grafico-legenda">Média de pedidos por horário com base em <b>' + nDias
+    + ' dia(s)</b> com movimento nos últimos 2 meses. A linha tracejada é a média geral das faixas; '
+    + 'o <b style="color:#f59e0b">horário de pico</b> (maior movimento) fica em laranja. '
+    + 'Fechado das 12h às 13h (almoço).</p>';
 }
 
 /* ---------- PWA: registra o service worker (app instalável) ---------- */
