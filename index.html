@@ -114,6 +114,8 @@
   .nav-btn:hover{background:rgba(255,255,255,.2)}
   .nav-btn-install{background:var(--brand);border-color:var(--brand);color:var(--brand-ink);font-weight:700}
   .nav-btn-install:hover{background:var(--brand-2);color:#fff}
+  .nav-date{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);color:#fff;padding:7px 10px;border-radius:var(--r-sm);font-size:13px;font-weight:600;font-family:inherit}
+  .nav-date::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.85;cursor:pointer}
   .btn-logout{background:transparent;border:1px solid rgba(255,255,255,.2);color:#dff1ef;border-radius:8px;padding:8px 13px;font-size:13px;font-weight:600}
   .btn-logout:hover{background:rgba(255,255,255,.1)}
 
@@ -131,6 +133,7 @@
   .kpi .kpi-val{font-family:var(--num);font-weight:700;font-size:30px;line-height:1;color:var(--accent,var(--brand))}
   .kpi .kpi-val.breve{font-size:16px;font-weight:600;color:var(--ink-3)}
   .kpi-rodape{font-size:11px;color:var(--ink-3);margin-top:10px;line-height:1.3}
+  .kpi-trend{font-size:13px;font-weight:700;margin-top:6px;min-height:16px}
 
   /* ===== GRÁFICO DE HORÁRIOS DE PICO ===== */
   .grafico-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px 18px 12px;box-shadow:var(--shadow-sm)}
@@ -226,6 +229,7 @@
   <header class="topbar">
     <div class="tb-title">Sistema de Pedidos<small id="displayUser">—</small></div>
     <div class="spacer"></div>
+    <input type="date" id="seletorData" class="nav-date hidden" title="Data de referência (padrão: hoje)">
     <button id="btnInstall" class="nav-btn nav-btn-install js-install hidden">⬇️ Baixar App</button>
     <button id="btnAnalise" class="nav-btn hidden">📊 Análise</button>
     <button id="btnIncluir" class="nav-btn hidden">➕ Incluir</button>
@@ -244,11 +248,13 @@
         <div class="kpi" style="--accent:var(--brand)">
           <div class="kpi-label">Geral de Pedidos</div>
           <div class="kpi-val" id="kpiGeral">0.0h</div>
+          <div class="kpi-trend" id="trendGeral"></div>
           <div class="kpi-rodape">média dos últimos 15 dias</div>
         </div>
         <div class="kpi" style="--accent:var(--red)">
           <div class="kpi-label">Pedidos Urgentes</div>
           <div class="kpi-val" id="kpiUrgente">0.0h</div>
+          <div class="kpi-trend" id="trendUrg"></div>
           <div class="kpi-rodape">média dos últimos 15 dias</div>
         </div>
         <div class="kpi" style="--accent:var(--amber)">
@@ -268,6 +274,11 @@
 
       <h2 class="section-title" style="margin-top:28px">Pedidos criados no sistema por hora — total dos últimos 30 dias</h2>
       <div id="graficoCriados" class="grafico-card">
+        <p class="grafico-aviso">Carregando dados…</p>
+      </div>
+
+      <h2 class="section-title" style="margin-top:28px">Pedidos retirados por hora — total dos últimos 30 dias</h2>
+      <div id="graficoRetirados" class="grafico-card">
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
     </section>
@@ -374,6 +385,15 @@ document.getElementById('loginForm').addEventListener('submit', (e) => {
   document.getElementById('panel-mestre').classList.add('hidden');
   document.getElementById('btnIncluir').classList.add('hidden');
   document.getElementById('btnAnalise').classList.toggle('hidden', u.tipo !== 'MESTRE');
+
+  // Seletor de dias: aparece só ao abrir a "Análise". Aqui apenas definimos o
+  // padrão (hoje) e impedimos datas futuras; fica oculto até então.
+  const sd = document.getElementById('seletorData');
+  const hj = new Date();
+  const iso = hj.getFullYear() + '-' + String(hj.getMonth() + 1).padStart(2, '0')
+            + '-' + String(hj.getDate()).padStart(2, '0');
+  sd.value = iso; sd.max = iso;
+  sd.classList.add('hidden');
 });
 
 /* ---------- logout ---------- */
@@ -384,6 +404,7 @@ document.getElementById('btnLogout').addEventListener('click', () => {
   document.getElementById('panel-vendedor').classList.remove('hidden');
   document.getElementById('btnAnalise').classList.add('hidden');
   document.getElementById('btnIncluir').classList.add('hidden');
+  document.getElementById('seletorData').classList.add('hidden');
   document.getElementById('login').classList.remove('hidden');
   document.getElementById('loginForm').reset();
 });
@@ -394,28 +415,89 @@ function mostrarAnalise() {
   document.getElementById('panel-mestre').classList.remove('hidden');
   document.getElementById('btnAnalise').classList.add('hidden');
   document.getElementById('btnIncluir').classList.remove('hidden');
+  document.getElementById('seletorData').classList.remove('hidden');   // mostra o calendário
+  atualizarAnalise();
+}
+
+// (Re)carrega cartões e gráficos conforme a data de referência do seletor.
+async function atualizarAnalise() {
   carregarIndicadoresKPI();
   carregarGraficoHoras({
     sheetId: SEP_SHEET_ID, horas: HORAS_SEP, alvoId: 'graficoPicos',
-    colData: 0, colCancelado: null,
+    colData: 0, colCancelado: null, colVendedor: 3,   // D = operador/vendedor
     descricao: 'pedidos enviados para separação',
     extra: 'Horário de funcionamento: 8h–12h e 13h–18h (fechado no almoço, 12h–13h).'
   });
   carregarGraficoHoras({
     sheetId: SIS_SHEET_ID, horas: HORAS_24, alvoId: 'graficoCriados',
-    colData: 0, colCancelado: 4,
+    colData: 0, colCancelado: 4, colVendedor: 3,      // D = vendedor
     descricao: 'pedidos criados no sistema',
     extra: 'Pedidos de e-commerce entram 24h — cobre o dia inteiro (0h–23h); cancelados (coluna E = 1) não entram.'
   });
+  // Retirados não tem coluna de vendedor: exclui pelos números do VALDISNEI.
+  const excluir = await obterNumerosValdisnei();
+  carregarGraficoHoras({
+    sheetId: RET_SHEET_ID, horas: HORAS_SEP, alvoId: 'graficoRetirados',
+    colData: 1, colCancelado: null, colNumero: 0, excluirNumeros: excluir,  // A=número, B=data
+    descricao: 'pedidos retirados',
+    extra: 'Retirada na expedição, dentro do horário de funcionamento (8h–12h e 13h–18h).'
+  });
+}
+
+// Conjunto dos números de pedido do vendedor VALDISNEI (de pedidos_sistema e
+// pedidos_separacao), para excluí-los onde não há coluna de vendedor.
+async function obterNumerosValdisnei() {
+  const set = new Set();
+  try {
+    const [sis, sep] = await Promise.all([
+      lerPlanilha(SIS_SHEET_ID, '0'),
+      lerPlanilha(SEP_SHEET_ID, '0')
+    ]);
+    sis.forEach(r => { if (ehValdisnei(r[3])) { const n = soDigitos(r[1]); if (n) set.add(n); } });
+    sep.forEach(r => { if (ehValdisnei(r[3])) { const n = soDigitos(r[1]); if (n) set.add(n); } });
+  } catch (e) { /* se falhar, não exclui ninguém (melhor que travar) */ }
+  return set;
 }
 function mostrarInclusao() {
   document.getElementById('panel-mestre').classList.add('hidden');
   document.getElementById('panel-vendedor').classList.remove('hidden');
   document.getElementById('btnIncluir').classList.add('hidden');
   document.getElementById('btnAnalise').classList.remove('hidden');
+  document.getElementById('seletorData').classList.add('hidden');      // oculta o calendário
 }
 document.getElementById('btnAnalise').addEventListener('click', mostrarAnalise);
 document.getElementById('btnIncluir').addEventListener('click', mostrarInclusao);
+document.getElementById('seletorData').addEventListener('change', atualizarAnalise);
+
+/* Data de referência do seletor (fim do dia escolhido); padrão = hoje. */
+function dataRef() {
+  const inp = document.getElementById('seletorData');
+  let base;
+  if (inp && inp.value) {
+    const p = inp.value.split('-');
+    base = new Date(+p[0], +p[1] - 1, +p[2]);
+  } else {
+    base = new Date();
+  }
+  base.setHours(23, 59, 59, 999);
+  return base;
+}
+
+/* Preenche o valor do cartão de TEMPO e a seta de tendência.
+   Para TEMPO, menor é melhor: subiu -> ▲ vermelho (ruim); caiu -> ▼ verde (bom). */
+function setCardTempo(elVal, elTrend, cur, prev) {
+  if (!elVal) return;
+  if (cur == null) { elVal.textContent = '—'; if (elTrend) elTrend.innerHTML = ''; return; }
+  elVal.textContent = cur.toFixed(1) + 'h';
+  if (!elTrend) return;
+  if (prev == null || Math.abs(cur - prev) < 0.05) { elTrend.innerHTML = ''; return; }
+  const dif  = cur - prev;                                   // positivo = tempo piorou
+  const subiu = dif > 0;
+  const cor  = subiu ? '#cf3a2c' : '#1a9455';
+  const seta = subiu ? '▲' : '▼';
+  const txt  = (subiu ? '+' : '') + dif.toFixed(1) + 'h';    // dif<0 já traz o "-"
+  elTrend.innerHTML = '<span style="color:' + cor + '">' + seta + ' ' + txt + '</span>';
+}
 
 /* ---------- envio do pedido ---------- */
 function mostrarFeedback(ok, msg) {
@@ -516,37 +598,43 @@ async function carregarIndicadoresKPI() {
     const d = celData(r[0]);                     // A = data de envio p/ separação
     if (!d) return;
     const urg = String((r[2] && (r[2].f || r[2].v)) || '').trim() === '1';  // C = urgente
+    const val = ehValdisnei(r[3]);                                          // D = operador/vendedor
     if (!sepMap[num] || d < sepMap[num].dataSep) {
-      sepMap[num] = { dataSep: d, urgente: urg || (sepMap[num] && sepMap[num].urgente) || false };
-    } else if (urg) {
-      sepMap[num].urgente = true;
+      sepMap[num] = {
+        dataSep: d,
+        urgente:   urg || (sepMap[num] && sepMap[num].urgente)   || false,
+        valdisnei: val || (sepMap[num] && sepMap[num].valdisnei) || false
+      };
+    } else {
+      if (urg) sepMap[num].urgente = true;
+      if (val) sepMap[num].valdisnei = true;
     }
   });
 
-  // Janela: últimos 15 dias (pela data de aprovação).
-  const corte = new Date();
-  corte.setDate(corte.getDate() - 15);
-  corte.setHours(0, 0, 0, 0);
+  // Janelas pela data de aprovação, ancoradas na data de referência:
+  //   ATUAL = últimos 15 dias; ANTERIOR = 16 a 30 dias antes dela.
+  const ref   = dataRef();
+  const ini15 = new Date(ref); ini15.setDate(ini15.getDate() - 15);
+  const ini30 = new Date(ref); ini30.setDate(ini30.getDate() - 30);
 
-  const geral = [], urgentes = [];
+  const geralA = [], geralB = [], urgA = [], urgB = [];
   apr.forEach(r => {
     const num = soDigitos(r[0]);                 // A = número
     if (!num) return;
     const dApr = celData(r[2]);                  // C = data de aprovação
-    if (!dApr || dApr < corte) return;
+    if (!dApr || dApr > ref) return;
     const s = sepMap[num];
-    if (!s) return;                              // sem registro de envio: não dá p/ medir
-    if (dApr < s.dataSep) return;                // ignora inconsistências de data
+    if (!s || dApr < s.dataSep) return;          // sem envio ou datas inconsistentes
+    if (s.valdisnei) return;                      // exclui pedidos do vendedor VALDISNEI
     // Conta só o tempo dentro do expediente (seg–sex, 8h–12h e 13h–18h).
     const horas = horasUteis(s.dataSep, dApr);
-    geral.push(horas);
-    if (s.urgente) urgentes.push(horas);
+    if (dApr > ini15) { geralA.push(horas); if (s.urgente) urgA.push(horas); }
+    else if (dApr > ini30) { geralB.push(horas); if (s.urgente) urgB.push(horas); }
   });
 
   const media = arr => arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length) : null;
-  const fmt   = m => (m == null ? '—' : m.toFixed(1) + 'h');
-  if (elGeral) elGeral.textContent = fmt(media(geral));
-  if (elUrg)   elUrg.textContent   = fmt(media(urgentes));
+  setCardTempo(elGeral, document.getElementById('trendGeral'), media(geralA), media(geralB));
+  setCardTempo(elUrg,   document.getElementById('trendUrg'),   media(urgA),   media(urgB));
 }
 
 /* ============================================================
@@ -558,6 +646,7 @@ async function carregarIndicadoresKPI() {
 const SEP_SHEET_ID = '13TpiMC8nVo5YCtyo2cAnz0jBxKOv5jk_DOnw6p9KkcA';   // pedidos_separacao
 const SIS_SHEET_ID = '1YOehmwPZTUSG-drIzekLzlozepmmQ5wYvadWrHXAwHo';   // pedidos_sistema
 const APR_SHEET_ID = '1s_V8-wqx_9S4PQgX_r0A1yMVlUsSI82MBuVGOE8bIZ0';   // pedidos_aprovados
+const RET_SHEET_ID = '1xFwKnV55LG-qfS-igCI1qR3MqoWvOKThXrZ0r69k-8w';   // pedidos_retirados
 // Separação: horário de funcionamento 08h–12h e 13h–18h (barras por hora de início).
 const HORAS_SEP = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
 // Sistema (e-commerce 24h): dia inteiro, 00h–23h.
@@ -608,6 +697,10 @@ function soDigitos(cel) {
   const b = (cel.v !== '' && cel.v != null) ? cel.v : cel.f;
   return String(b).replace(/[^\d]/g, '');
 }
+/* True se a célula de vendedor/operador é do VALDISNEI (excluído dos cálculos). */
+function ehValdisnei(cel) {
+  return String((cel && (cel.f || cel.v)) || '').toUpperCase().includes('VALDISNEI');
+}
 /* Célula -> Date. Prioriza o valor bruto (v) quando for o formato Date(...) do
    gviz; senão usa o texto formatado (f). */
 function celData(cel) {
@@ -652,9 +745,11 @@ async function carregarGraficoHoras(cfg) {
     return;
   }
 
-  // Duas janelas: ATUAL = últimos 30 dias; ANTERIOR = 31 a 60 dias atrás.
-  const corte30 = new Date(); corte30.setDate(corte30.getDate() - 30); corte30.setHours(0, 0, 0, 0);
-  const corte60 = new Date(); corte60.setDate(corte60.getDate() - 60); corte60.setHours(0, 0, 0, 0);
+  // Janelas ancoradas na data de referência do seletor:
+  //   ATUAL = últimos 30 dias; ANTERIOR = 31 a 60 dias antes dela.
+  const ref   = dataRef();
+  const ini30 = new Date(ref); ini30.setDate(ini30.getDate() - 30);
+  const ini60 = new Date(ref); ini60.setDate(ini60.getDate() - 60);
 
   const contA = {}, contB = {};                            // A = atual (30d), B = anterior (31–60d)
   cfg.horas.forEach(h => { contA[h] = 0; contB[h] = 0; });
@@ -666,15 +761,19 @@ async function carregarGraficoHoras(cfg) {
       const c = r[cfg.colCancelado];
       if (c && String(c.f || c.v || '').trim() === '1') return;
     }
+    // Ignora pedidos do vendedor VALDISNEI (por coluna de vendedor ou por nº).
+    if (cfg.colVendedor != null && ehValdisnei(r[cfg.colVendedor])) return;
+    if (cfg.excluirNumeros && cfg.colNumero != null
+        && cfg.excluirNumeros.has(soDigitos(r[cfg.colNumero]))) return;
     const cel = r[cfg.colData];
     const d = parseDataHora(cel && (cel.f || cel.v));
-    if (!d) return;
+    if (!d || d > ref) return;                             // sem data ou após a referência
     const h = d.getHours();
     if (contA[h] === undefined) return;                    // fora das faixas do gráfico
-    if (d >= corte30) {                                    // últimos 30 dias
+    if (d > ini30) {                                       // últimos 30 dias
       contA[h]++;
       dias.add(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate());
-    } else if (d >= corte60) {                             // 31 a 60 dias atrás
+    } else if (d > ini60) {                                // 31 a 60 dias antes
       contB[h]++;
     }
   });
