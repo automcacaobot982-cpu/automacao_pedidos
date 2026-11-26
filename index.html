@@ -129,6 +129,7 @@
   .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;border-radius:var(--r) 0 0 var(--r);background:var(--accent,var(--brand))}
   .kpi .kpi-label{font-size:12px;font-weight:600;color:var(--ink-2);text-transform:uppercase;letter-spacing:.3px;margin-bottom:8px}
   .kpi .kpi-val{font-family:var(--num);font-weight:700;font-size:30px;line-height:1;color:var(--accent,var(--brand))}
+  .kpi .kpi-val.breve{font-size:16px;font-weight:600;color:var(--ink-3)}
 
   /* ===== GRÁFICO DE HORÁRIOS DE PICO ===== */
   .grafico-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:18px 18px 12px;box-shadow:var(--shadow-sm)}
@@ -257,8 +258,13 @@
         </div>
       </div>
 
-      <h2 class="section-title">Pedidos por horário — média dos últimos 2 meses</h2>
+      <h2 class="section-title">Pedidos enviados para separação por hora — média dos últimos 2 meses</h2>
       <div id="graficoPicos" class="grafico-card">
+        <p class="grafico-aviso">Carregando dados…</p>
+      </div>
+
+      <h2 class="section-title" style="margin-top:28px">Pedidos criados no sistema por hora — dia inteiro (e-commerce 24h)</h2>
+      <div id="graficoCriados" class="grafico-card">
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
     </section>
@@ -386,7 +392,18 @@ function mostrarAnalise() {
   document.getElementById('btnAnalise').classList.add('hidden');
   document.getElementById('btnIncluir').classList.remove('hidden');
   carregarIndicadoresKPI();
-  carregarGraficoPicos();
+  carregarGraficoHoras({
+    sheetId: SEP_SHEET_ID, horas: HORAS_SEP, alvoId: 'graficoPicos',
+    colData: 0, colCancelado: null,
+    descricao: 'pedidos enviados para separação',
+    extra: 'Horário de funcionamento: 8h–12h e 13h–18h (fechado no almoço, 12h–13h).'
+  });
+  carregarGraficoHoras({
+    sheetId: SIS_SHEET_ID, horas: HORAS_24, alvoId: 'graficoCriados',
+    colData: 0, colCancelado: 4,
+    descricao: 'pedidos criados no sistema',
+    extra: 'Pedidos de e-commerce entram 24h — o gráfico cobre o dia inteiro (0h–23h). Cancelados (coluna E = 1) não entram.'
+  });
 }
 function mostrarInclusao() {
   document.getElementById('panel-mestre').classList.add('hidden');
@@ -463,11 +480,69 @@ document.getElementById('orderForm').addEventListener('submit', async (e) => {
 /* ---------- indicadores do mestre ----------
    Valores simulados. Na próxima etapa serão calculados a partir
    dos tempos de conclusão registrados na base pedidos_separacao. */
-function carregarIndicadoresKPI() {
-  document.getElementById('kpiGeral').textContent   = '4.2h';
-  document.getElementById('kpiUrgente').textContent = '1.5h';
-  document.getElementById('kpiSemOP').textContent   = '2.8h';
-  document.getElementById('kpiComOP').textContent   = '6.1h';
+async function carregarIndicadoresKPI() {
+  const elGeral = document.getElementById('kpiGeral');
+  const elUrg   = document.getElementById('kpiUrgente');
+
+  // Estes dois ainda não têm base configurada.
+  const semOP = document.getElementById('kpiSemOP');
+  const comOP = document.getElementById('kpiComOP');
+  semOP.textContent = '(Em breve)'; semOP.classList.add('breve');
+  comOP.textContent = '(Em breve)'; comOP.classList.add('breve');
+
+  if (elGeral) elGeral.textContent = '…';
+  if (elUrg)   elUrg.textContent   = '…';
+
+  let sep, apr;
+  try {
+    [sep, apr] = await Promise.all([
+      lerPlanilha(SEP_SHEET_ID, '0'),   // pedidos_separacao (A=data, B=número, C=urgente)
+      lerPlanilha(APR_SHEET_ID, '0')    // pedidos_aprovados (A=número, C=data de aprovação)
+    ]);
+  } catch (e) {
+    if (elGeral) elGeral.textContent = '—';
+    if (elUrg)   elUrg.textContent   = '—';
+    return;
+  }
+
+  // número -> { dataSep (envio mais antigo), urgente }
+  const sepMap = {};
+  sep.forEach(r => {
+    const num = soDigitos(r[1]);                 // B = número
+    if (!num) return;
+    const d = celData(r[0]);                     // A = data de envio p/ separação
+    if (!d) return;
+    const urg = String((r[2] && (r[2].f || r[2].v)) || '').trim() === '1';  // C = urgente
+    if (!sepMap[num] || d < sepMap[num].dataSep) {
+      sepMap[num] = { dataSep: d, urgente: urg || (sepMap[num] && sepMap[num].urgente) || false };
+    } else if (urg) {
+      sepMap[num].urgente = true;
+    }
+  });
+
+  // Janela: últimos 15 dias (pela data de aprovação).
+  const corte = new Date();
+  corte.setDate(corte.getDate() - 15);
+  corte.setHours(0, 0, 0, 0);
+
+  const geral = [], urgentes = [];
+  apr.forEach(r => {
+    const num = soDigitos(r[0]);                 // A = número
+    if (!num) return;
+    const dApr = celData(r[2]);                  // C = data de aprovação
+    if (!dApr || dApr < corte) return;
+    const s = sepMap[num];
+    if (!s) return;                              // sem registro de envio: não dá p/ medir
+    const horas = (dApr - s.dataSep) / 3600000;  // tempo de envio -> aprovação, em horas
+    if (horas < 0) return;                       // ignora inconsistências de data
+    geral.push(horas);
+    if (s.urgente) urgentes.push(horas);
+  });
+
+  const media = arr => arr.length ? (arr.reduce((a, b) => a + b, 0) / arr.length) : null;
+  const fmt   = m => (m == null ? '—' : m.toFixed(1) + 'h');
+  if (elGeral) elGeral.textContent = fmt(media(geral));
+  if (elUrg)   elUrg.textContent   = fmt(media(urgentes));
 }
 
 /* ============================================================
@@ -476,10 +551,13 @@ function carregarIndicadoresKPI() {
    via gviz (JSONP), agrupa por faixa de hora do funcionamento
    e desenha um gráfico de barras com a linha da média geral.
    ============================================================ */
-const SEP_SHEET_ID = '13TpiMC8nVo5YCtyo2cAnz0jBxKOv5jk_DOnw6p9KkcA';
-const SEP_GID      = '0';
-// Horário de funcionamento: 08h–12h e 13h–18h (barras por hora de início).
-const HORAS_GRAFICO = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+const SEP_SHEET_ID = '13TpiMC8nVo5YCtyo2cAnz0jBxKOv5jk_DOnw6p9KkcA';   // pedidos_separacao
+const SIS_SHEET_ID = '1YOehmwPZTUSG-drIzekLzlozepmmQ5wYvadWrHXAwHo';   // pedidos_sistema
+const APR_SHEET_ID = '1s_V8-wqx_9S4PQgX_r0A1yMVlUsSI82MBuVGOE8bIZ0';   // pedidos_aprovados
+// Separação: horário de funcionamento 08h–12h e 13h–18h (barras por hora de início).
+const HORAS_SEP = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+// Sistema (e-commerce 24h): dia inteiro, 00h–23h.
+const HORAS_24  = Array.from({ length: 24 }, (_, i) => i);
 
 /* Lê uma planilha via gviz (JSONP) — evita bloqueio de CORS. */
 function lerPlanilha(sheetId, gid) {
@@ -511,15 +589,25 @@ function parseDataHora(txt) {
   if (!m) return null;
   return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
 }
+/* Célula -> só dígitos (número do pedido, para casar entre as bases). */
+function soDigitos(cel) {
+  if (!cel) return '';
+  const b = (cel.v !== '' && cel.v != null) ? cel.v : cel.f;
+  return String(b).replace(/[^\d]/g, '');
+}
+/* Célula -> Date (quando a célula contém data/hora). */
+function celData(cel) { return parseDataHora(cel && (cel.f || cel.v)); }
 
-async function carregarGraficoPicos() {
-  const alvo = document.getElementById('graficoPicos');
+/* Carrega e desenha um gráfico de média por hora. cfg:
+   { sheetId, horas[], alvoId, colData(índice), colCancelado(índice|null), descricao, extra } */
+async function carregarGraficoHoras(cfg) {
+  const alvo = document.getElementById(cfg.alvoId);
   if (!alvo) return;
   alvo.innerHTML = '<p class="grafico-aviso">Carregando dados dos últimos 2 meses…</p>';
 
   let linhas;
   try {
-    linhas = await lerPlanilha(SEP_SHEET_ID, SEP_GID);
+    linhas = await lerPlanilha(cfg.sheetId, '0');
   } catch (e) {
     alvo.innerHTML = '<p class="grafico-aviso">Não foi possível carregar os dados agora. Tente novamente em instantes.</p>';
     return;
@@ -531,26 +619,33 @@ async function carregarGraficoPicos() {
   corte.setHours(0, 0, 0, 0);
 
   const cont = {};
-  HORAS_GRAFICO.forEach(h => { cont[h] = 0; });
+  cfg.horas.forEach(h => { cont[h] = 0; });
   const dias = new Set();
 
   linhas.forEach(r => {
-    const d = parseDataHora(r[0] && (r[0].f || r[0].v));   // coluna A
+    // Ignora cancelados (quando houver coluna de cancelamento).
+    if (cfg.colCancelado != null) {
+      const c = r[cfg.colCancelado];
+      if (c && String(c.f || c.v || '').trim() === '1') return;
+    }
+    const cel = r[cfg.colData];
+    const d = parseDataHora(cel && (cel.f || cel.v));
     if (!d || d < corte) return;
     const h = d.getHours();
-    if (cont[h] === undefined) return;                     // fora do horário de funcionamento
+    if (cont[h] === undefined) return;                     // fora das faixas do gráfico
     cont[h]++;
     dias.add(d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate());
   });
 
   const nDias  = dias.size || 1;                           // dias com movimento (denominador)
-  const medias = HORAS_GRAFICO.map(h => cont[h] / nDias);  // média de pedidos por hora/dia
+  const medias = cfg.horas.map(h => cont[h] / nDias);      // média por hora/dia
   const mediaGeral = medias.reduce((a, b) => a + b, 0) / medias.length;
-  desenharGrafico(medias, mediaGeral, dias.size);
+  desenharGrafico(cfg.alvoId, cfg.horas, medias, mediaGeral, dias.size, cfg.descricao, cfg.extra);
 }
 
-function desenharGrafico(medias, mediaGeral, nDias) {
-  const alvo = document.getElementById('graficoPicos');
+function desenharGrafico(alvoId, horas, medias, mediaGeral, nDias, descricao, extra) {
+  const alvo = document.getElementById(alvoId);
+  if (!alvo) return;
   if (nDias === 0) {
     alvo.innerHTML = '<p class="grafico-aviso">Ainda não há pedidos registrados nos últimos 2 meses.</p>';
     return;
@@ -558,18 +653,19 @@ function desenharGrafico(medias, mediaGeral, nDias) {
 
   const inteiras = medias.map(v => Math.round(v));              // números inteiros nas colunas
   const maxInt = Math.max(...inteiras, 0);                      // valor do(s) horário(s) de pico
+  const muitas = horas.length > 12;                             // 24h: barras/fontes menores
 
   const W = 760, H = 320, padL = 44, padR = 16, padT = 22, padB = 44;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const topo = Math.max(mediaGeral, ...inteiras, 0.001) * 1.18; // folga no topo
-  const n = inteiras.length, gap = 10;
+  const n = horas.length, gap = muitas ? 4 : 10;
   const bw = (plotW - gap * (n - 1)) / n;
   const yPix = v => padT + plotH - (v / topo) * plotH;
+  const fVal = muitas ? 9 : 11, fHora = muitas ? 9 : 11;
 
   const COR_BARRA = '#00adee', COR_DESTAQUE = '#f59e0b',
         COR_LINHA = '#cf3a2c', COR_TXT = '#475569', COR_EIXO = '#d1d5db';
-  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" '
-          + 'aria-label="Média de pedidos por horário nos últimos 2 meses">';
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + descricao + '">';
 
   // grades horizontais leves (25/50/75/100%)
   for (let k = 1; k <= 4; k++) {
@@ -592,13 +688,13 @@ function desenharGrafico(medias, mediaGeral, nDias) {
     const corTxt   = destaque ? COR_DESTAQUE : COR_TXT;
     const pesoTxt  = destaque ? '700' : '600';
     svg += '<rect x="' + x.toFixed(1) + '" y="' + yy.toFixed(1) + '" width="' + bw.toFixed(1)
-         + '" height="' + hh.toFixed(1) + '" rx="4" fill="' + corBarra + '"/>';
-    svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (yy - 5).toFixed(1)
-         + '" text-anchor="middle" font-size="11" font-weight="' + pesoTxt
+         + '" height="' + hh.toFixed(1) + '" rx="3" fill="' + corBarra + '"/>';
+    svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (yy - 4).toFixed(1)
+         + '" text-anchor="middle" font-size="' + fVal + '" font-weight="' + pesoTxt
          + '" font-family="Space Grotesk, sans-serif" fill="' + corTxt + '">' + val + '</text>';
-    svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (padT + plotH + 16).toFixed(1)
-         + '" text-anchor="middle" font-size="11" font-weight="' + pesoTxt
-         + '" fill="' + corTxt + '">' + HORAS_GRAFICO[i] + 'h</text>';
+    svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (padT + plotH + 15).toFixed(1)
+         + '" text-anchor="middle" font-size="' + fHora + '" font-weight="' + pesoTxt
+         + '" fill="' + corTxt + '">' + horas[i] + 'h</text>';
   });
 
   // linha da média geral
@@ -610,10 +706,10 @@ function desenharGrafico(medias, mediaGeral, nDias) {
   svg += '</svg>';
 
   alvo.innerHTML = svg
-    + '<p class="grafico-legenda">Média de pedidos por horário com base em <b>' + nDias
-    + ' dia(s)</b> com movimento nos últimos 2 meses. A linha tracejada é a média geral das faixas; '
-    + 'o <b style="color:#f59e0b">horário de pico</b> (maior movimento) fica em laranja. '
-    + 'Fechado das 12h às 13h (almoço).</p>';
+    + '<p class="grafico-legenda">Média de ' + descricao + ' por hora com base em <b>' + nDias
+    + ' dia(s)</b> com movimento nos últimos 2 meses. A linha tracejada é a média geral; o '
+    + '<b style="color:#f59e0b">horário de pico</b> (maior movimento) fica em laranja.'
+    + (extra ? ' ' + extra : '') + '</p>';
 }
 
 /* ---------- PWA: registra o service worker (app instalável) ---------- */
