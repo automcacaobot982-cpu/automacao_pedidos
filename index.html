@@ -267,17 +267,17 @@
         </div>
       </div>
 
-      <h2 class="section-title">Pedidos enviados para separação por hora — total dos últimos 30 dias</h2>
+      <h2 class="section-title">Pedidos enviados para separação por hora — últimos 30 dias</h2>
       <div id="graficoPicos" class="grafico-card">
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
 
-      <h2 class="section-title" style="margin-top:28px">Pedidos criados no sistema por hora — total dos últimos 30 dias</h2>
+      <h2 class="section-title" style="margin-top:28px">Pedidos criados no sistema por hora — últimos 30 dias</h2>
       <div id="graficoCriados" class="grafico-card">
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
 
-      <h2 class="section-title" style="margin-top:28px">Pedidos retirados por hora — total dos últimos 30 dias</h2>
+      <h2 class="section-title" style="margin-top:28px">Pedidos retirados por hora — últimos 30 dias</h2>
       <div id="graficoRetirados" class="grafico-card">
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
@@ -429,10 +429,10 @@ async function atualizarAnalise() {
     extra: 'Horário de funcionamento: 8h–12h e 13h–18h (fechado no almoço, 12h–13h).'
   });
   carregarGraficoHoras({
-    sheetId: SIS_SHEET_ID, horas: HORAS_24, alvoId: 'graficoCriados',
+    sheetId: SIS_SHEET_ID, horas: HORAS_SEP, alvoId: 'graficoCriados',
     colData: 0, colCancelado: 4, colVendedor: 3,      // D = vendedor
     descricao: 'pedidos criados no sistema',
-    extra: 'Pedidos de e-commerce entram 24h — cobre o dia inteiro (0h–23h); cancelados (coluna E = 1) não entram.'
+    extra: 'Considera o horário de funcionamento (8h–12h e 13h–18h); cancelados (coluna E = 1) não entram.'
   });
   // Retirados não tem coluna de vendedor: exclui pelos números do VALDISNEI.
   const excluir = await obterNumerosValdisnei();
