@@ -263,7 +263,7 @@
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
 
-      <h2 class="section-title" style="margin-top:28px">Pedidos criados no sistema por hora — dia inteiro (e-commerce 24h)</h2>
+      <h2 class="section-title" style="margin-top:28px">Pedidos criados no sistema por hora — média dos últimos 2 meses</h2>
       <div id="graficoCriados" class="grafico-card">
         <p class="grafico-aviso">Carregando dados…</p>
       </div>
@@ -533,8 +533,9 @@ async function carregarIndicadoresKPI() {
     if (!dApr || dApr < corte) return;
     const s = sepMap[num];
     if (!s) return;                              // sem registro de envio: não dá p/ medir
-    const horas = (dApr - s.dataSep) / 3600000;  // tempo de envio -> aprovação, em horas
-    if (horas < 0) return;                       // ignora inconsistências de data
+    if (dApr < s.dataSep) return;                // ignora inconsistências de data
+    // Conta só o tempo dentro do expediente (seg–sex, 8h–12h e 13h–18h).
+    const horas = horasUteis(s.dataSep, dApr);
     geral.push(horas);
     if (s.urgente) urgentes.push(horas);
   });
@@ -583,11 +584,20 @@ function gvizLinhas(resp) {
     f: (c && c.f != null) ? c.f : ((c && c.v != null) ? String(c.v) : '')
   })));
 }
-/* Texto "DD/MM/AAAA HH:MM" -> Date (ou null se não casar). */
+/* Converte vários formatos de data/hora em Date (para não descartar pedidos):
+   - "DD/MM/AAAA HH:MM" (com ou sem segundos)  -> formato gravado nas bases
+   - "Date(2026,10,24,8,37,0)"                 -> formato interno do gviz (mês base 0)
+   - "DD/MM/AAAA"                              -> só data (hora 00:00) */
 function parseDataHora(txt) {
-  const m = String(txt || '').match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
-  if (!m) return null;
-  return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  if (txt == null) return null;
+  const s = String(txt).trim();
+  let m = s.match(/^Date\((\d+),(\d+),(\d+)(?:,(\d+),(\d+)(?:,(\d+))?)?\)/);
+  if (m) return new Date(+m[1], +m[2], +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  m = s.match(/(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]);
+  m = s.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+  return null;
 }
 /* Célula -> só dígitos (número do pedido, para casar entre as bases). */
 function soDigitos(cel) {
@@ -595,8 +605,34 @@ function soDigitos(cel) {
   const b = (cel.v !== '' && cel.v != null) ? cel.v : cel.f;
   return String(b).replace(/[^\d]/g, '');
 }
-/* Célula -> Date (quando a célula contém data/hora). */
-function celData(cel) { return parseDataHora(cel && (cel.f || cel.v)); }
+/* Célula -> Date. Prioriza o valor bruto (v) quando for o formato Date(...) do
+   gviz; senão usa o texto formatado (f). */
+function celData(cel) {
+  if (!cel) return null;
+  return parseDataHora(cel.v) || parseDataHora(cel.f);
+}
+
+/* ---------- tempo dentro do expediente (seg–sex, 8h–12h e 13h–18h) ---------- */
+const EXPEDIENTE = [[8, 12], [13, 18]];   // janelas de horário de funcionamento
+function horasUteis(ini, fim) {
+  if (!ini || !fim || fim <= ini) return 0;
+  let ms = 0;
+  const cur = new Date(ini.getFullYear(), ini.getMonth(), ini.getDate());
+  while (cur <= fim) {
+    const dow = cur.getDay();                       // 0=dom … 6=sáb
+    if (dow >= 1 && dow <= 5) {                      // só dias úteis
+      for (const [h1, h2] of EXPEDIENTE) {
+        const jIni = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), h1).getTime();
+        const jFim = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate(), h2).getTime();
+        const a = Math.max(ini.getTime(), jIni);
+        const b = Math.min(fim.getTime(), jFim);
+        if (b > a) ms += (b - a);
+      }
+    }
+    cur.setDate(cur.getDate() + 1);
+  }
+  return ms / 3600000;                               // horas úteis
+}
 
 /* Carrega e desenha um gráfico de média por hora. cfg:
    { sheetId, horas[], alvoId, colData(índice), colCancelado(índice|null), descricao, extra } */
