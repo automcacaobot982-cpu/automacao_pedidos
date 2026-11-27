@@ -252,6 +252,7 @@
   <header class="topbar">
     <div class="tb-title">Sistema de Pedidos<small id="displayUser">—</small></div>
     <div class="spacer"></div>
+    <button id="btnAtualizar" class="nav-btn hidden">🔄 Atualizar</button>
     <button id="btnImprimir" class="nav-btn hidden">🖨️ Imprimir</button>
     <input type="date" id="seletorData" class="nav-date hidden" title="Data de referência (padrão: hoje)">
     <button id="btnInstall" class="nav-btn nav-btn-install js-install hidden">⬇️ Baixar App</button>
@@ -431,6 +432,7 @@ document.getElementById('btnLogout').addEventListener('click', () => {
   document.getElementById('btnIncluir').classList.add('hidden');
   document.getElementById('seletorData').classList.add('hidden');
   document.getElementById('btnImprimir').classList.add('hidden');
+  document.getElementById('btnAtualizar').classList.add('hidden');
   document.getElementById('login').classList.remove('hidden');
   document.getElementById('loginForm').reset();
 });
@@ -443,6 +445,7 @@ function mostrarAnalise() {
   document.getElementById('btnIncluir').classList.remove('hidden');
   document.getElementById('seletorData').classList.remove('hidden');   // mostra o calendário
   document.getElementById('btnImprimir').classList.remove('hidden');   // mostra o Imprimir
+  document.getElementById('btnAtualizar').classList.remove('hidden');  // mostra o Atualizar
   atualizarAnalise();
 }
 
@@ -492,11 +495,13 @@ function mostrarInclusao() {
   document.getElementById('btnAnalise').classList.remove('hidden');
   document.getElementById('seletorData').classList.add('hidden');      // oculta o calendário
   document.getElementById('btnImprimir').classList.add('hidden');      // oculta o Imprimir
+  document.getElementById('btnAtualizar').classList.add('hidden');     // oculta o Atualizar
 }
 document.getElementById('btnAnalise').addEventListener('click', mostrarAnalise);
 document.getElementById('btnIncluir').addEventListener('click', mostrarInclusao);
 document.getElementById('seletorData').addEventListener('change', atualizarAnalise);
 document.getElementById('btnImprimir').addEventListener('click', imprimirAnalise);
+document.getElementById('btnAtualizar').addEventListener('click', atualizarAnalise);
 
 /* Prepara o cabeçalho e dispara a impressão (layout A4 via @media print). */
 function imprimirAnalise() {
